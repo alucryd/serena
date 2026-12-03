@@ -157,6 +157,11 @@ ignored_memory_patterns: []
 # timeout, in seconds, after which tool executions are terminated
 tool_timeout: 240
 
+# maximum number of projects used via the `project_root` parameter of the `serena_repl` tool which are kept loaded
+# (along with their language servers) at the same time; beyond this, the least recently used project is shut down.
+# Projects which are idle for an hour are shut down regardless.
+max_workspace_projects: 10
+
 # list of tools (and tool markers) to be globally excluded
 excluded_tools: []
 

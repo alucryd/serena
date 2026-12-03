@@ -5,7 +5,9 @@ Status of the `main` branch. Changes prior to the next official version change w
 * General:
   - REPL: `serena_repl` accepts an optional `project_root` (and `language_servers`) to operate on any directory
     without activating or registering it, so that a single Serena instance can serve several agents working on
-    different repositories or worktrees. Such projects and their language servers are kept until shutdown.
+    different repositories or worktrees. Such projects and their language servers are kept for reuse and shut down
+    after an hour of inactivity or when more than `max_workspace_projects` (default 10; CLI: `--max-workspace-projects`)
+    are loaded (least recently used first).
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
   - More flexible inclusion/exclusion definitions: 
     - Allow tool exclusions/inclusions to use tool marker names (e.g. `ToolMarkerCanEdit`)

@@ -78,6 +78,7 @@ from serena.tools import (
 from serena.util.gui import system_has_usable_display
 from serena.util.inspection import iter_subclasses
 from serena.util.logging import MemoryLogHandler
+from serena.workspace_projects import WorkspaceProjectRegistry
 from solidlsp.ls_config import LanguageServerIdLike
 from solidlsp.util import subprocess_util
 from solidlsp.util.subprocess_util import subprocess_run
@@ -614,10 +615,6 @@ class SerenaAgent:
             if necessary.
         """
         self._active_project: Project | None = None  # NOTE: field name used in __del__
-        self._workspace_projects: dict[str, Project] = {}
-        """
-        the projects used via `workspace_project_context`, which are neither registered nor activated, by root directory
-        """
         self._project_activation_callback = project_activation_callback
         self._project_activation_error: str | None = project_activation_error
         self._gui_log_viewer: Optional["GuiLogViewer"] = None
@@ -722,6 +719,10 @@ class SerenaAgent:
         # create executor for starting the language server and running tools in another thread
         # This executor is used to achieve linear task execution
         self._task_executor = TaskExecutor("SerenaAgentTaskExecutor", self._task_completion_callback)
+        self._workspace_projects = WorkspaceProjectRegistry(self._task_executor, max_projects=self.serena_config.max_workspace_projects)
+        """
+        the projects used via `workspace_project_context`, which are neither registered nor activated
+        """
 
         # Initialize the prompt factory
         self.prompt_factory = SerenaPromptFactory()
@@ -1727,10 +1728,7 @@ class SerenaAgent:
             log.info(f"Shutting down active project '{self._active_project.project_name}' ...")
             self._active_project.shutdown(timeout=timeout)
             self._active_project = None
-        for project in self._workspace_projects.values():
-            log.info(f"Shutting down workspace project '{project.project_name}' ...")
-            project.shutdown(timeout=timeout)
-        self._workspace_projects.clear()
+        self._workspace_projects.shutdown(timeout=timeout)
 
     def shutdown(self) -> None:
         """
@@ -1772,7 +1770,8 @@ class SerenaAgent:
         Context manager for temporarily operating on the project at the given root directory instead of the active project,
         without registering or activating it. This allows a single agent to serve several clients working on different
         repositories (or worktrees) at the same time.
-        Loaded projects (and their language servers) are kept until the agent shuts down.
+        Loaded projects (and their language servers) are kept for reuse until they are idle for too long or
+        too many projects are loaded (see `WorkspaceProjectRegistry`).
         Must be entered from within the agent's task executor (e.g. within a tool's `apply`), which serialises all uses.
 
         :param project_root: the project's root directory
@@ -1793,7 +1792,7 @@ class SerenaAgent:
         if project is not None and language_servers is not None:
             if set(language_servers) != set(project.project_config.language_servers):
                 log.info(f"Reloading workspace project at {project_root} with language servers {language_servers}")
-                project.shutdown()
+                self._workspace_projects.remove(project_root)
                 project = None
 
         # load the project and start its language servers
@@ -1812,6 +1811,5 @@ class SerenaAgent:
             project.set_agent(self)
             with self.active_project_context(project):
                 self._language_backend.init_active_project(self)
-            # shortcut: projects are never evicted (one set of language servers per root); add idle eviction if memory becomes an issue
-            self._workspace_projects[project_root] = project
+            self._workspace_projects.add(project_root, project)
         return project
