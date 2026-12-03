@@ -37,6 +37,7 @@ from serena.config.serena_config import (
     ModeSelectionDefinitionWithBaseModes,
     NamedApiInclusionDefinition,
     NamedToolInclusionDefinition,
+    ProjectConfig,
     RegisteredProject,
     SerenaConfig,
     SerenaPaths,
@@ -613,6 +614,10 @@ class SerenaAgent:
             if necessary.
         """
         self._active_project: Project | None = None  # NOTE: field name used in __del__
+        self._workspace_projects: dict[str, Project] = {}
+        """
+        the projects used via `workspace_project_context`, which are neither registered nor activated, by root directory
+        """
         self._project_activation_callback = project_activation_callback
         self._project_activation_error: str | None = project_activation_error
         self._gui_log_viewer: Optional["GuiLogViewer"] = None
@@ -1722,6 +1727,10 @@ class SerenaAgent:
             log.info(f"Shutting down active project '{self._active_project.project_name}' ...")
             self._active_project.shutdown(timeout=timeout)
             self._active_project = None
+        for project in self._workspace_projects.values():
+            log.info(f"Shutting down workspace project '{project.project_name}' ...")
+            project.shutdown(timeout=timeout)
+        self._workspace_projects.clear()
 
     def shutdown(self) -> None:
         """
@@ -1756,3 +1765,53 @@ class SerenaAgent:
             yield
         finally:
             self._active_project = original_project
+
+    @contextmanager
+    def workspace_project_context(self, project_root: str, language_servers: list[LanguageServerIdLike] | None) -> Iterator[Project]:
+        """
+        Context manager for temporarily operating on the project at the given root directory instead of the active project,
+        without registering or activating it. This allows a single agent to serve several clients working on different
+        repositories (or worktrees) at the same time.
+        Loaded projects (and their language servers) are kept until the agent shuts down.
+        Must be entered from within the agent's task executor (e.g. within a tool's `apply`), which serialises all uses.
+
+        :param project_root: the project's root directory
+        :param language_servers: the language servers to use; if None, those of the project's Serena configuration
+            or, if there is none, the automatically determined ones. If they differ from those of the loaded project,
+            the project is reloaded.
+        :return: the project
+        """
+        project = self._get_workspace_project(os.path.realpath(project_root), language_servers)
+        with self.active_project_context(project):
+            yield project
+        if project.language_server_manager is not None:
+            project.language_server_manager.save_all_caches_if_due()
+
+    def _get_workspace_project(self, project_root: str, language_servers: list[LanguageServerIdLike] | None) -> Project:
+        # discard the loaded project if other language servers are requested
+        project = self._workspace_projects.get(project_root)
+        if project is not None and language_servers is not None:
+            if set(language_servers) != set(project.project_config.language_servers):
+                log.info(f"Reloading workspace project at {project_root} with language servers {language_servers}")
+                project.shutdown()
+                project = None
+
+        # load the project and start its language servers
+        if project is None:
+            log.info(f"Loading workspace project at {project_root}")
+            if os.path.exists(self.serena_config.get_project_yml_location(project_root)):
+                project_config = ProjectConfig.load(project_root, self.serena_config)
+                if language_servers is not None:
+                    project_config.language_servers = language_servers
+            else:
+                # not saved, as the directory may not be ours to modify (e.g. a clone or worktree in an agent's workspace)
+                project_config = ProjectConfig.autogenerate(
+                    project_root, self.serena_config, languages=language_servers, save_to_disk=False
+                )
+            project = Project(project_root=project_root, project_config=project_config, serena_config=self.serena_config)
+            project.set_agent(self)
+            with self.active_project_context(project):
+                self._language_backend.init_active_project(self)
+            # shortcut: projects are never evicted (one set of language servers per root); add idle eviction if memory becomes an issue
+            self._workspace_projects[project_root] = project
+        return project
