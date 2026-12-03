@@ -17,7 +17,8 @@ class SerenaReplTool(Tool, ToolMarkerOptional, ToolMarkerBeta, ToolMarkerCanEdit
 
     def get_apply_docstring(self) -> str:
         docs = self.get_apply_docstring_from_cls()
-        if self.agent.is_single_project():
+        # the facades can only change upon project activation
+        if self.agent.is_single_project() or not self.agent.get_context().project_activation:
             docs += "\n\nAvailable facades:\n" + self.agent.get_repl().entrypoint.overview()
         else:
             docs += "\n\nAvailable facades are provided at project activation and by `s.overview()`"

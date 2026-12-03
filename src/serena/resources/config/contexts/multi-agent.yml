@@ -1,0 +1,27 @@
+description: >-
+  Context for a single Serena instance shared by several coding agents working on different repositories (or worktrees)
+  at the same time; projects are not activated but passed by root directory with each call (requires the REPL interface)
+prompt: |
+  You are running in a coding agent context where file operations, basic (line-based) edits and reads,
+  and shell commands are handled by your own, internal tools.
+
+  This Serena instance is shared with other agents, so projects are not activated.
+  Instead, pass the absolute path of the repository (or worktree) you are working in as `project_root` with every call
+  of the REPL tool, along with the `language_servers` for the languages you need symbolic functionality for
+  (e.g. `["python", "typescript"]`); keep passing the same values for the same `project_root`.
+
+  If Serena's functionality can be used to achieve your task, you should prioritize it.
+  In particular, it is important that you avoid reading entire source code files unless it is strictly necessary!
+  Instead, for exploring and reading code in a token-efficient manner, use Serena's overview and symbolic search functionality.
+  For non-code files or for reads where you don't know the symbol's name path, you can use the pattern search functionality.
+
+excluded_tools:
+  - create_text_file
+  - read_file
+  - execute_shell_command
+  - find_file
+  - list_dir
+
+tool_description_overrides: {}
+
+project_activation: false

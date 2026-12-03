@@ -847,7 +847,7 @@ class SerenaAgent:
         # when in REPL mode, the toolset is fixed and does not depend on the configuration, context, modes or project
         if agent_interface.is_repl():
             tool_classes: list[type[Tool]] = [SerenaReplTool, InitialInstructionsTool]
-            if not is_single_project:
+            if not is_single_project and context.project_activation:
                 tool_classes.append(ActivateProjectTool)
             return ToolSet({tool_class.get_name_from_cls() for tool_class in tool_classes})
 
@@ -861,6 +861,10 @@ class SerenaAgent:
         # consider Serena configuration and the active context
         tool_inclusion_definitions.append(serena_config)
         tool_inclusion_definitions.append(context)
+        if not context.project_activation:
+            tool_inclusion_definitions.append(
+                NamedToolInclusionDefinition(name="NoProjectActivation", excluded_tools=[ActivateProjectTool.get_name_from_cls()])
+            )
 
         # consider modes
         # * base modes: These cannot be changed, so they are fully applied
@@ -1033,6 +1037,10 @@ class SerenaAgent:
         """
         project = self.get_active_project()
         if project is None:
+            if not self._context.project_activation:
+                raise ValueError(
+                    f"No project specified. Pass the project's root directory as `project_root` to the `{SerenaReplTool.get_name_from_cls()}` tool."
+                )
             raise ValueError("No active project. Please activate a project first.")
         return project
 

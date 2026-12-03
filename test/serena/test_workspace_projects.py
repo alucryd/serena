@@ -6,7 +6,8 @@ several clients working on different repositories.
 import pytest
 
 from serena.agent import SerenaAgent
-from serena.config.serena_config import SerenaConfig
+from serena.config.context_mode import SerenaAgentContext
+from serena.config.serena_config import AgentInterface, SerenaConfig
 from serena.tools import SerenaReplTool
 from solidlsp.ls_config import LanguageServerId
 from test.conftest import get_repo_path, language_server_tests_enabled
@@ -30,5 +31,23 @@ def test_repl_operates_on_given_project_root(serena_config: SerenaConfig) -> Non
 
         # the active project remains in effect for calls without a project root
         assert "test_repo_typescript" in agent.get_current_config_overview()
+    finally:
+        agent.on_shutdown(timeout=5)
+
+
+def test_multi_agent_context_disables_project_activation(serena_config: SerenaConfig) -> None:  # noqa: F811
+    serena_config.agent_interface = AgentInterface.REPL
+    agent = SerenaAgent(serena_config=serena_config, context=SerenaAgentContext.from_name("multi-agent"))
+    agent.execute_task(lambda: None)
+    try:
+        exposed = {tool.get_name() for tool in agent.get_exposed_tool_instances()}
+        assert exposed == {"serena_repl", "initial_instructions"}
+
+        # the facades cannot change, so they are listed in the tool description
+        assert "s.lsp:" in agent.get_tool(SerenaReplTool).get_apply_docstring()
+
+        # an operation requiring a project points to the project root parameter
+        result = agent.get_tool(SerenaReplTool).apply_ex(session=agent.create_session().session_id, code='s.lsp.find_symbol("x")')
+        assert "project_root" in result
     finally:
         agent.on_shutdown(timeout=5)

@@ -8,6 +8,9 @@ Status of the `main` branch. Changes prior to the next official version change w
     different repositories or worktrees. Such projects and their language servers are kept for reuse and shut down
     after an hour of inactivity or when more than `max_workspace_projects` (default 10; CLI: `--max-workspace-projects`)
     are loaded (least recently used first).
+  - New context `multi-agent` for a Serena instance shared by several agents (use with `--agent-interface repl`):
+    projects cannot be activated and are instead passed via `project_root`. The new context setting
+    `project_activation: false` disables the `activate_project` tool in general.
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
   - More flexible inclusion/exclusion definitions: 
     - Allow tool exclusions/inclusions to use tool marker names (e.g. `ToolMarkerCanEdit`)

@@ -42,5 +42,11 @@ tool_description_overrides: {}
 # The `activate_project` tool will, therefore, be disabled in this case, as project switching is not allowed.
 single_project: false
 
+# whether projects can be activated (via the `activate_project` tool).
+# If set to false, the agent has no active project unless one is provided at startup; with the REPL interface,
+# clients operate on projects by passing their root directories to the REPL tool instead, which allows a single
+# Serena instance to serve several clients working on different projects at the same time.
+project_activation: true
+
 # whether to make MCP tools return structured output (null = auto-detect, true = always, false = never)
 structured_tool_output: null
