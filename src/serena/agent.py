@@ -1044,6 +1044,10 @@ class SerenaAgent:
         """
         project = self.get_active_project()
         if project is None:
+            if not self._context.project_activation:
+                raise ValueError(
+                    f"No project specified. Pass the project's root directory as `project_root` to the `{SerenaReplTool.get_name_from_cls()}` tool."
+                )
             raise ValueError("No active project. Please activate a project first.")
         return project
 

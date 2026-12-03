@@ -57,5 +57,9 @@ def test_multi_agent_context_disables_project_activation(serena_config: SerenaCo
 
         # the facades cannot change, so they are listed in the tool description
         assert "s.lsp:" in agent.get_tool(SerenaReplTool).get_apply_docstring()
+
+        # an operation requiring a project points to the project root parameter
+        result = agent.get_tool(SerenaReplTool).apply_ex(session=agent.create_session().session_id, code='s.lsp.find_symbol("x")')
+        assert "project_root" in result
     finally:
         agent.on_shutdown(timeout=5)
