@@ -7,6 +7,7 @@ The REPL through which an LLM executes Python code against Serena's facades.
 import ast
 import logging
 import re
+import threading
 import traceback
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -60,8 +61,9 @@ class SerenaReplEntrypoint:
         """
         self._stats = stats
         self._facades: dict[str, Facade] = {}
-        self._current_session: SerenaSession | None = None
-        self._current_namespace: dict[str, Any] | None = None
+        # the current session and namespace are specific to the thread executing code (executions in different threads
+        # being independent)
+        self._execution_state = threading.local()
         self._facade_availability_info = FacadeAvailabilityInfo()
         registered_facade_names = []
         for facade in facades:
@@ -115,8 +117,16 @@ class SerenaReplEntrypoint:
         :param session: the session on whose behalf code is being executed (None if no code is being executed)
         :param namespace: the namespace of the execution (None if no code is being executed)
         """
-        self._current_session = session
-        self._current_namespace = namespace
+        self._execution_state.session = session
+        self._execution_state.namespace = namespace
+
+    @property
+    def _current_session(self) -> SerenaSession | None:
+        return getattr(self._execution_state, "session", None)
+
+    @property
+    def _current_namespace(self) -> dict[str, Any] | None:
+        return getattr(self._execution_state, "namespace", None)
 
     def _get_persisted_items(self) -> dict[str, Any]:
         assert self._current_namespace is not None, "No code execution in progress"
@@ -335,7 +345,7 @@ class SerenaRepl:
     def execute(self, code: str, session: SerenaSession | None = None) -> str:
         """
         Executes the given code and renders its result.
-        Executions are expected to be serialised (the entrypoint holds the current session during execution).
+        Executions in different threads are independent (the entrypoint holds the current session per thread).
 
         :param code: the Python code to execute
         :param session: the client session on whose behalf the code is executed (None for session-less execution,

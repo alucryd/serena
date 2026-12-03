@@ -632,6 +632,12 @@ class SerenaAgent:
 
         # propagate configuration to other components
         self.serena_config.propagate_settings()
+        self._workspace_projects = WorkspaceProjectRegistry(
+            self._load_workspace_project, max_projects=self.serena_config.max_workspace_projects
+        )
+        """
+        the projects used by root directory (see `issue_workspace_project_task`), which are neither registered nor activated
+        """
 
         # determine registered project to be activated (if any)
         registered_project_to_activate: RegisteredProject | None = (
@@ -719,10 +725,6 @@ class SerenaAgent:
         # create executor for starting the language server and running tools in another thread
         # This executor is used to achieve linear task execution
         self._task_executor = TaskExecutor("SerenaAgentTaskExecutor", self._task_completion_callback)
-        self._workspace_projects = WorkspaceProjectRegistry(self._task_executor, max_projects=self.serena_config.max_workspace_projects)
-        """
-        the projects used via `workspace_project_context`, which are neither registered nor activated
-        """
 
         # Initialize the prompt factory
         self.prompt_factory = SerenaPromptFactory()
@@ -942,8 +944,9 @@ class SerenaAgent:
         return self._task_executor.get_last_executed_task()
 
     def get_language_server_manager(self) -> LanguageServerManager | None:
-        if self._active_project is not None:
-            return self._active_project.language_server_manager
+        active_project = self.get_active_project()
+        if active_project is not None:
+            return active_project.language_server_manager
         return None
 
     def get_language_server_manager_or_raise(self) -> LanguageServerManager:
@@ -1023,8 +1026,12 @@ class SerenaAgent:
 
     def get_active_project(self) -> Project | None:
         """
-        :return: the active project or None if no project is active
+        :return: the active project or None if no project is active; within a task issued via
+            `issue_workspace_project_task`, the task's project
         """
+        workspace_project = self._workspace_projects.get_current_project()
+        if workspace_project is not None:
+            return workspace_project
         return self._active_project
 
     def get_active_project_or_raise(self) -> Project:
@@ -1190,8 +1197,9 @@ class SerenaAgent:
         """
         :return: the memory manager for the active project (if any) or a global memory manager if no project is active
         """
-        if self._active_project is not None:
-            return self._active_project.memory_manager
+        active_project = self.get_active_project()
+        if active_project is not None:
+            return active_project.memory_manager
         else:
             return self._create_global_memory_manager()
 
@@ -1631,17 +1639,18 @@ class SerenaAgent:
         result_str = "Current configuration:\n"
         result_str += f"Serena version: {self.version}\n"
         result_str += f"Loglevel: {self.serena_config.log_level}, trace_lsp_communication={self.serena_config.trace_lsp_communication}\n"
-        if self._active_project is not None:
-            result_str += f"Active project: {self._active_project.project_name}\n"
+        active_project = self.get_active_project()
+        if active_project is not None:
+            result_str += f"Active project: {active_project.project_name}\n"
         else:
             result_str += "No active project\n"
         result_str += f"Agent interface: {self._agent_interface.value}\n"
         result_str += f"Language backend: {self._language_backend.get_key()}"
-        if self._active_project and self._active_project.project_config.language_backend is not None:
+        if active_project and active_project.project_config.language_backend is not None:
             result_str += " (project override)"
         result_str += f" (global default: {self.serena_config.language_backend.get_key()})\n"
-        if self._active_project:
-            result_str += self._language_backend.get_config_overview_statement(self._active_project)
+        if active_project:
+            result_str += self._language_backend.get_config_overview_statement(active_project)
         result_str += "Available projects:\n" + "\n".join(list(self.serena_config.project_names)) + "\n"
         result_str += f"Active context: {self._context.name}\n"
 
@@ -1753,10 +1762,16 @@ class SerenaAgent:
     @contextmanager
     def active_project_context(self, project: Project) -> Iterator[None]:
         """
-        Context manager for temporarily setting/overriding the active project
+        Context manager for temporarily setting/overriding the active project.
+        Within a task issued via `issue_workspace_project_task`, only the task's thread is affected.
 
         :param project: the project to be active
         """
+        if self._workspace_projects.get_current_project() is not None:
+            with self._workspace_projects.current_project_context(project):
+                yield
+            return
+
         original_project = self._active_project
         self._active_project = project
         try:
@@ -1764,52 +1779,44 @@ class SerenaAgent:
         finally:
             self._active_project = original_project
 
-    @contextmanager
-    def workspace_project_context(self, project_root: str, language_servers: list[LanguageServerIdLike] | None) -> Iterator[Project]:
+    def issue_workspace_project_task(
+        self,
+        project_root: str,
+        language_servers: list[LanguageServerIdLike] | None,
+        task: Callable[[], T],
+        name: str,
+        timeout: float | None = None,
+    ) -> TaskExecutor.Task[T]:
         """
-        Context manager for temporarily operating on the project at the given root directory instead of the active project,
-        without registering or activating it. This allows a single agent to serve several clients working on different
-        repositories (or worktrees) at the same time.
+        Issues a task for execution with the project at the given root directory as the active project (for the task only),
+        without registering or activating the project. This allows a single agent to serve several clients working on
+        different repositories (or worktrees) at the same time: tasks for different projects are executed concurrently
+        (and independently of the agent's own task executor), tasks for the same project one after another.
         Loaded projects (and their language servers) are kept for reuse until they are idle for too long or
         too many projects are loaded (see `WorkspaceProjectRegistry`).
-        Must be entered from within the agent's task executor (e.g. within a tool's `apply`), which serialises all uses.
 
         :param project_root: the project's root directory
-        :param language_servers: the language servers to use; if None, those of the project's Serena configuration
-            or, if there is none, the automatically determined ones. If they differ from those of the loaded project,
-            the project is reloaded.
-        :return: the project
+        :param language_servers: the language servers to use; if None, those with which the project was loaded or,
+            if it is not loaded, those of the project's Serena configuration or the automatically determined ones.
+            If they differ from those with which the project was loaded, the project is reloaded.
+        :param task: the task
+        :param name: the task's name (for logging purposes)
+        :param timeout: the maximum time for the task's execution in seconds, or None for no limit
+        :return: the task object, through which the task's result can be accessed
         """
-        project = self._get_workspace_project(os.path.realpath(project_root), language_servers)
-        with self.active_project_context(project):
-            yield project
-        if project.language_server_manager is not None:
-            project.language_server_manager.save_all_caches_if_due()
+        return self._workspace_projects.issue_task(project_root, language_servers, task, name=name, timeout=timeout)
 
-    def _get_workspace_project(self, project_root: str, language_servers: list[LanguageServerIdLike] | None) -> Project:
-        # discard the loaded project if other language servers are requested
-        project = self._workspace_projects.get(project_root)
-        if project is not None and language_servers is not None:
-            if set(language_servers) != set(project.project_config.language_servers):
-                log.info(f"Reloading workspace project at {project_root} with language servers {language_servers}")
-                self._workspace_projects.remove(project_root)
-                project = None
-
-        # load the project and start its language servers
-        if project is None:
-            log.info(f"Loading workspace project at {project_root}")
-            if os.path.exists(self.serena_config.get_project_yml_location(project_root)):
-                project_config = ProjectConfig.load(project_root, self.serena_config)
-                if language_servers is not None:
-                    project_config.language_servers = language_servers
-            else:
-                # not saved, as the directory may not be ours to modify (e.g. a clone or worktree in an agent's workspace)
-                project_config = ProjectConfig.autogenerate(
-                    project_root, self.serena_config, languages=language_servers, save_to_disk=False
-                )
-            project = Project(project_root=project_root, project_config=project_config, serena_config=self.serena_config)
-            project.set_agent(self)
-            with self.active_project_context(project):
-                self._language_backend.init_active_project(self)
-            self._workspace_projects.add(project_root, project)
+    def _load_workspace_project(self, project_root: str, language_servers: list[LanguageServerIdLike] | None) -> Project:
+        log.info(f"Loading workspace project at {project_root}")
+        if os.path.exists(self.serena_config.get_project_yml_location(project_root)):
+            project_config = ProjectConfig.load(project_root, self.serena_config)
+            if language_servers is not None:
+                project_config.language_servers = language_servers
+        else:
+            # not saved, as the directory may not be ours to modify (e.g. a clone or worktree in an agent's workspace)
+            project_config = ProjectConfig.autogenerate(project_root, self.serena_config, languages=language_servers, save_to_disk=False)
+        project = Project(project_root=project_root, project_config=project_config, serena_config=self.serena_config)
+        project.set_agent(self)
+        with self._workspace_projects.current_project_context(project):
+            self._language_backend.init_active_project(self)
         return project

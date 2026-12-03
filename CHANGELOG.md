@@ -8,6 +8,8 @@ Status of the `main` branch. Changes prior to the next official version change w
     different repositories or worktrees. Such projects and their language servers are kept for reuse and shut down
     after an hour of inactivity or when more than `max_workspace_projects` (default 10; CLI: `--max-workspace-projects`)
     are loaded (least recently used first).
+    Calls for different projects are executed concurrently (calls for the same project one after another), and
+    independently of calls without a project root.
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
   - More flexible inclusion/exclusion definitions: 
     - Allow tool exclusions/inclusions to use tool marker names (e.g. `ToolMarkerCanEdit`)

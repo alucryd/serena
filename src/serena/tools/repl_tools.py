@@ -3,8 +3,12 @@ Tools which provide access to Serena's functionality through Python code executi
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+from collections.abc import Callable
+from typing import Any
+
 from sensai.util.string import dict_string
 
+from serena.task_executor import TaskExecutor
 from serena.tools import ToolMarkerCanEdit
 from serena.tools.tools_base import Tool, ToolMarkerBeta, ToolMarkerDoesNotRequireActiveProject, ToolMarkerOptional
 from solidlsp.ls_config import LanguageServerRegistry
@@ -64,20 +68,24 @@ class SerenaReplTool(Tool, ToolMarkerOptional, ToolMarkerBeta, ToolMarkerCanEdit
             Pass it with every call if you work on a repository (or worktree) other than the active project;
             the project is neither activated nor registered.
         :param language_servers: the language servers to use for `project_root` (e.g. `["python", "typescript"]`).
-            If omitted, those of the project's Serena configuration or, if there is none, the automatically determined
-            main language are used.
+            If omitted, those used in previous calls for `project_root` or, initially, those of the project's Serena
+            configuration or the automatically determined main language are used.
         :return: the representation of the returned value, or the error if execution failed
         """
         # NOTE: Parameter `session` cannot be called `session_id` because of a bug in the Claude Desktop client.
-        repl_session = self.agent.get_session(session)
+        # (`project_root` and `language_servers` are applied by `_issue_task`)
+        # shortcut: the REPL's API scope stems from the active project (e.g. `read_only` and `excluded_apis` of `project_root`'s
+        #   configuration are not applied); rebuild the REPL per project if this matters
+        return self.agent.get_repl().execute(code, self.agent.get_session(session))
+
+    def _issue_task(self, task: Callable[[], str], timeout: float, tool_params: dict[str, Any]) -> TaskExecutor.Task[str]:
+        project_root = tool_params.get("project_root")
         if project_root is None:
-            return self.agent.get_repl().execute(code, repl_session)
+            return super()._issue_task(task, timeout, tool_params)
 
         # execute in the context of the given project
+        language_servers = tool_params.get("language_servers")
         ls_ids = None
         if language_servers is not None:
             ls_ids = [LanguageServerRegistry.get_instance().resolve(key.lower()) for key in language_servers]
-        # shortcut: the REPL's API scope stems from the active project (e.g. `read_only` and `excluded_apis` of `project_root`'s
-        #   configuration are not applied); rebuild the REPL per project if this matters
-        with self.agent.workspace_project_context(project_root, ls_ids):
-            return self.agent.get_repl().execute(code, repl_session)
+        return self.agent.issue_workspace_project_task(project_root, ls_ids, task, name=self.__class__.__name__, timeout=timeout)
