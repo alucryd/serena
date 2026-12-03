@@ -414,6 +414,12 @@ class TopLevelCommands(AutoRegisteringGroup):
     @click.option("--trace-lsp-communication", type=bool, is_flag=False, default=None, help="Whether to trace LSP communication.")
     @click.option("--tool-timeout", type=float, default=None, help="Override tool execution timeout in config.")
     @click.option(
+        "--max-workspace-projects",
+        type=click.IntRange(min=1),
+        default=None,
+        help="Override the maximum number of projects used via the REPL's project_root parameter that are kept loaded at the same time.",
+    )
+    @click.option(
         "--project-from-cwd",
         is_flag=True,
         default=False,
@@ -437,6 +443,7 @@ class TopLevelCommands(AutoRegisteringGroup):
         log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None,
         trace_lsp_communication: bool | None,
         tool_timeout: float | None,
+        max_workspace_projects: int | None,
     ) -> None:
         from serena.mcp import SerenaMCPFactory, uvicorn_ignore_logging_config_context
 
@@ -493,6 +500,7 @@ class TopLevelCommands(AutoRegisteringGroup):
             log_level=log_level,
             trace_lsp_communication=trace_lsp_communication,
             tool_timeout=tool_timeout,
+            max_workspace_projects=max_workspace_projects,
             project_activation_error=project_activation_error,
         )
         if project_file_arg:

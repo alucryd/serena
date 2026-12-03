@@ -362,6 +362,7 @@ class SerenaMCPFactory:
         log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = None,
         trace_lsp_communication: bool | None = None,
         tool_timeout: float | None = None,
+        max_workspace_projects: int | None = None,
         project_activation_error: str | None = None,
     ) -> FastMCP:
         """
@@ -379,6 +380,8 @@ class SerenaMCPFactory:
         :param trace_lsp_communication: Whether to trace the communication between Serena and the language servers.
             This is useful for debugging language server issues.
         :param tool_timeout: Timeout in seconds for tool execution. If not specified, will take the value from the serena configuration.
+        :param max_workspace_projects: the maximum number of projects used via the REPL's `project_root` parameter to keep loaded.
+            If not specified, will take the value from the serena configuration.
         :param project_activation_error: an initial project activation error to report back to the client
         """
         try:
@@ -398,6 +401,8 @@ class SerenaMCPFactory:
                 config.trace_lsp_communication = trace_lsp_communication
             if tool_timeout is not None:
                 config.tool_timeout = tool_timeout
+            if max_workspace_projects is not None:
+                config.max_workspace_projects = max_workspace_projects
             if language_backend is not None:
                 config.language_backend = language_backend
             if agent_interface is not None:

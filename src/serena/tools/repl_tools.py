@@ -6,10 +6,11 @@ Tools which provide access to Serena's functionality through Python code executi
 from sensai.util.string import dict_string
 
 from serena.tools import ToolMarkerCanEdit
-from serena.tools.tools_base import Tool, ToolMarkerBeta, ToolMarkerOptional
+from serena.tools.tools_base import Tool, ToolMarkerBeta, ToolMarkerDoesNotRequireActiveProject, ToolMarkerOptional
+from solidlsp.ls_config import LanguageServerRegistry
 
 
-class SerenaReplTool(Tool, ToolMarkerOptional, ToolMarkerBeta, ToolMarkerCanEdit):
+class SerenaReplTool(Tool, ToolMarkerOptional, ToolMarkerBeta, ToolMarkerCanEdit, ToolMarkerDoesNotRequireActiveProject):
     """
     Executes Python code which accesses Serena's functionality programmatically.
     """
@@ -19,14 +20,14 @@ class SerenaReplTool(Tool, ToolMarkerOptional, ToolMarkerBeta, ToolMarkerCanEdit
         if self.agent.is_single_project():
             docs += "\n\nAvailable facades:\n" + self.agent.get_repl().entrypoint.overview()
         else:
-            docs += "\n\nAvailable facades are provided at project activation"
+            docs += "\n\nAvailable facades are provided at project activation and by `s.overview()`"
         return docs
 
     def _format_tool_params(self, params: dict) -> str:
         code = params.pop("code", "")
         return dict_string(params) + "\n" + code
 
-    def apply(self, session: str, code: str) -> str:
+    def apply(self, session: str, code: str, project_root: str | None = None, language_servers: list[str] | None = None) -> str:
         """
         Executes the given Python code in a REPL, which provides access to all of Serena's functionality
         (symbol & reference search, file overviews, editing, refactoring, inspections, etc.).
@@ -59,7 +60,24 @@ class SerenaReplTool(Tool, ToolMarkerOptional, ToolMarkerBeta, ToolMarkerCanEdit
 
         :param session: your Serena session id, as provided in Serena's instructions (call `initial_instructions` if you do not have one)
         :param code: the Python code to execute
+        :param project_root: the root directory of the project to operate on instead of the active project.
+            Pass it with every call if you work on a repository (or worktree) other than the active project;
+            the project is neither activated nor registered.
+        :param language_servers: the language servers to use for `project_root` (e.g. `["python", "typescript"]`).
+            If omitted, those of the project's Serena configuration or, if there is none, the automatically determined
+            main language are used.
         :return: the representation of the returned value, or the error if execution failed
         """
         # NOTE: Parameter `session` cannot be called `session_id` because of a bug in the Claude Desktop client.
-        return self.agent.get_repl().execute(code, self.agent.get_session(session))
+        repl_session = self.agent.get_session(session)
+        if project_root is None:
+            return self.agent.get_repl().execute(code, repl_session)
+
+        # execute in the context of the given project
+        ls_ids = None
+        if language_servers is not None:
+            ls_ids = [LanguageServerRegistry.get_instance().resolve(key.lower()) for key in language_servers]
+        # shortcut: the REPL's API scope stems from the active project (e.g. `read_only` and `excluded_apis` of `project_root`'s
+        #   configuration are not applied); rebuild the REPL per project if this matters
+        with self.agent.workspace_project_context(project_root, ls_ids):
+            return self.agent.get_repl().execute(code, repl_session)

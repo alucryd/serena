@@ -826,6 +826,11 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
     """
     timeout for tool calls in seconds; if a tool takes longer than this, it is aborted and an error is returned.
     """
+    max_workspace_projects: int = 10
+    """
+    the maximum number of projects used via the REPL's `project_root` parameter which are kept loaded (along with their
+    language servers) at the same time; beyond this, the least recently used project is shut down.
+    """
 
     token_count_estimator: str = RegisteredTokenCountEstimator.CHAR_COUNT.name
     """Only relevant if `record_tool_usage` is True; the name of the token count estimator to use for tool usage statistics.
