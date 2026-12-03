@@ -185,6 +185,14 @@ class SerenaAgentContext(ToolInclusionDefinition, ApiInclusionDefinition, ToStri
     The `activate_project` tool will, therefore, be disabled in this case, as project switching is not allowed.
     """
 
+    project_activation: bool = True
+    """
+    whether projects can be activated (via the `activate_project` tool).
+    If set to false, the agent has no active project unless one is provided at startup; with the REPL interface,
+    clients operate on projects by passing their root directories to the REPL tool instead, which allows a single
+    Serena instance to serve several clients working on different projects at the same time.
+    """
+
     structured_tool_output: bool | None = None
     """
     whether to use structured output for tools (None = auto)

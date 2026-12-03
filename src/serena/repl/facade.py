@@ -7,6 +7,7 @@ The facade, i.e. the object through which REPL code accesses a group of related 
 import inspect
 import logging
 import re
+import threading
 import typing
 from abc import ABC
 from collections.abc import Callable, Sequence
@@ -580,16 +581,18 @@ class Facade:
         object.__setattr__(self, "_description", description)
         object.__setattr__(self, "_methods", {})
         object.__setattr__(self, "_types", {t.name: t for t in types})
-        object.__setattr__(self, "_external_project", None)
+        # the external project is specific to the thread executing code (executions in different threads being independent)
+        object.__setattr__(self, "_execution_state", threading.local())
 
     def set_external_project_(self, external_project: "ExternalProjectExecution | None") -> None:
         """
-        :param external_project: the context of the external project being queried (None if the active project is used)
+        :param external_project: the context of the external project being queried by the current thread
+            (None if the active project is used)
         """
-        object.__setattr__(self, "_external_project", external_project)
+        self._execution_state.external_project = external_project
 
     def get_external_project_(self) -> "ExternalProjectExecution | None":
-        return self._external_project
+        return getattr(self._execution_state, "external_project", None)
 
     def _add_method(self, method: FacadeMethod) -> None:
         assert method.parent is self

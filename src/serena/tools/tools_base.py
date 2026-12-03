@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from serena.agent import SerenaAgent
     from serena.code_editor import CodeEditor
     from serena.symbol import LanguageServerSymbolRetriever
+    from serena.task_executor import TaskExecutor
 
 
 mark_used(SUCCESS_RESULT, EditedFileContext)  # backward compatibility
@@ -390,7 +391,7 @@ class Tool(Component):
         tool_call_error: ToolCallError
         timeout = self.agent.serena_config.tool_timeout
         try:
-            task_exec = self.agent.issue_task(task, name=self.__class__.__name__, timeout=timeout)
+            task_exec = self._issue_task(task, timeout, kwargs)
             return task_exec.result(timeout=timeout)
         except ToolCallError as e:
             tool_call_error = e
@@ -406,6 +407,17 @@ class Tool(Component):
             return tool_call_error.get_error_message()
         else:
             raise tool_call_error
+
+    def _issue_task(self, task: Callable[[], str], timeout: float, tool_params: dict[str, Any]) -> "TaskExecutor.Task[str]":
+        """
+        Issues the task applying the tool for execution, which takes place in the agent's task executor.
+
+        :param task: the task
+        :param timeout: the maximum time for the task's execution in seconds
+        :param tool_params: the parameters with which the tool is applied
+        :return: the task object
+        """
+        return self.agent.issue_task(task, name=self.__class__.__name__, timeout=timeout)
 
     @staticmethod
     def _to_json(x: Any) -> str:

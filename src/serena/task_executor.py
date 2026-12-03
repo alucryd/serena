@@ -26,6 +26,7 @@ class TaskExecutor:
         """
         self._task_executor_lock = threading.Lock()
         self._task_executor_queue: list[TaskExecutor.Task] = []
+        self._stop_requested = False
         self._task_executor_thread = Thread(target=self._process_task_queue, name=name, daemon=True)
         self._task_executor_thread.start()
         self._task_executor_task_index = 1
@@ -130,6 +131,8 @@ class TaskExecutor:
             with self._task_executor_lock:
                 if len(self._task_executor_queue) > 0:
                     task = self._task_executor_queue.pop(0)
+                elif self._stop_requested:
+                    return
             if task is None:
                 time.sleep(0.1)
                 continue
@@ -209,6 +212,8 @@ class TaskExecutor:
         :return: the task object, through which the task's future result can be accessed
         """
         with self._task_executor_lock:
+            if self._stop_requested:
+                raise RuntimeError("The task executor has been stopped")
             if logged:
                 task_prefix_name = f"Task-{self._task_executor_task_index}"
                 self._task_executor_task_index += 1
@@ -220,6 +225,27 @@ class TaskExecutor:
             task_obj = self.Task(function=task, name=task_name, logged=logged, timeout=timeout)
             self._task_executor_queue.append(task_obj)
             return task_obj
+
+    def stop(self) -> None:
+        """
+        Stops the executor once all previously issued tasks have been executed; no further tasks can be issued.
+        """
+        with self._task_executor_lock:
+            self._stop_requested = True
+
+    def join(self, timeout: float | None = None) -> None:
+        """
+        Waits for the executor to stop (see `stop`).
+
+        :param timeout: the maximum time to wait in seconds, or None to wait indefinitely
+        """
+        self._task_executor_thread.join(timeout)
+
+    def is_stopped(self) -> bool:
+        """
+        :return: whether the executor has stopped (see `stop`)
+        """
+        return not self._task_executor_thread.is_alive()
 
     def execute_task(self, task: Callable[[], T], name: str | None = None, logged: bool = True, timeout: float | None = None) -> T:
         """

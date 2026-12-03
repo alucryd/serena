@@ -5,6 +5,7 @@ Client sessions (conversations) and their state.
 
 import logging
 import secrets
+import threading
 import time
 from collections import OrderedDict
 from typing import Any
@@ -47,6 +48,7 @@ class SessionRegistry:
         self._max_sessions = max_sessions
         self._idle_ttl_seconds = idle_ttl_seconds
         self._sessions: OrderedDict[str, SerenaSession] = OrderedDict()
+        self._lock = threading.Lock()
 
     @staticmethod
     def _next_session_id() -> str:
@@ -64,19 +66,20 @@ class SessionRegistry:
         :return: the session, which is created if it is unknown (an unknown id may e.g. stem from a session that has been
             evicted or from an earlier run of the server)
         """
-        self._evict_idle_sessions()
-        session = self._sessions.get(session_id)
-        if session is None:
-            session = SerenaSession(session_id)
-            self._sessions[session_id] = session
-            log.info("Created session %s (%d sessions)", session_id, len(self._sessions))
-            while len(self._sessions) > self._max_sessions:
-                evicted_id, _ = self._sessions.popitem(last=False)
-                log.info("Evicted session %s (session limit)", evicted_id)
-        else:
-            self._sessions.move_to_end(session_id)
-        session.last_access_time = time.time()
-        return session
+        with self._lock:
+            self._evict_idle_sessions()
+            session = self._sessions.get(session_id)
+            if session is None:
+                session = SerenaSession(session_id)
+                self._sessions[session_id] = session
+                log.info("Created session %s (%d sessions)", session_id, len(self._sessions))
+                while len(self._sessions) > self._max_sessions:
+                    evicted_id, _ = self._sessions.popitem(last=False)
+                    log.info("Evicted session %s (session limit)", evicted_id)
+            else:
+                self._sessions.move_to_end(session_id)
+            session.last_access_time = time.time()
+            return session
 
     def _evict_idle_sessions(self) -> None:
         # sessions are ordered by last access, so the idle ones are at the front

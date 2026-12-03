@@ -1440,7 +1440,7 @@ class TestPromptProvision:
 
     @classmethod
     def _call_tool(cls, agent: SerenaAgent, tool_class: type[Tool], session_id: str = "global", **kwargs) -> str:
-        old_method = SessionRegistry._next_session_id
+        old_method = SessionRegistry.__dict__["_next_session_id"]  # the staticmethod object (attribute access would unwrap it)
         if tool_class == InitialInstructionsTool:
             SessionRegistry._next_session_id = lambda x: session_id  # type: ignore
         else:
